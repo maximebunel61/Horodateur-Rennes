@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tournées Horodateurs</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --bg: #f3f5f4; --panel: #ffffff; --fg: #17211d; --muted: #5d6b65; --line: #dde3e0;
+    --accent: #0b5d8a; --accent-fg: #ffffff;
+    --ok: #1a8a4a; --ok-bg: #dff3e6; --ko: #c62f2f; --ko-bg: #fbe3e3; --warn-bg: #fff3d6;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111715; --panel: #1b2421; --fg: #e8eeeb; --muted: #9aa8a2; --line: #2f3b36;
+      --accent: #5db4e6; --accent-fg: #06202f; --ok: #46c27a; --ok-bg: #173324; --ko: #ff7a7a; --ko-bg: #3b1d1d; --warn-bg: #3a3014; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: var(--font); background: var(--bg); color: var(--fg); font-size: 15px; display: flex; flex-direction: column; }
+  header { padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
+  .row { display: flex; gap: 8px; }
+  select, input[type=search], button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-height: 44px; }
+  select { flex: 1; min-width: 0; }
+  input[type=search] { flex: 1; min-width: 0; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+  button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+  #map { height: 42vh; min-height: 240px; flex: none; background: var(--line); }
+  main { flex: 1; overflow-y: auto; padding: 12px 14px calc(20px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 12px; align-content: start; }
+  .notice { background: var(--warn-bg); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+  .found { background: var(--panel); border: 1px solid var(--accent); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+  .found h2 { margin: 0; font-size: 16px; }
+  .summary { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 6px; }
+  .summary h2 { margin: 0; font-size: 16px; }
+  .summary p { margin: 0; color: var(--muted); font-size: 13px; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; }
+  .key { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-weight: 600; font-size: 13px; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  li { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 8px 10px; }
+  li.done { opacity: .55; }
+  li.hit { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .pos { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; color: #fff; }
+  .pos.vert { background: var(--ok); } .pos.rouge { background: var(--ko); } .pos.inconnu { background: var(--muted); }
+  .info { min-width: 0; cursor: pointer; }
+  .info strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+  .info small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .tag { font-size: 12px; border-radius: 5px; padding: 1px 6px; background: var(--bg); border: 1px solid var(--line); }
+  .tag.vert { background: var(--ok-bg); color: var(--ok); border-color: transparent; font-weight: 600; }
+  .tag.rouge { background: var(--ko-bg); color: var(--ko); border-color: transparent; font-weight: 600; }
+  .tag.cle { font-weight: 600; }
+  .check { width: 44px; height: 44px; display: grid; place-items: center; }
+  .check input { width: 24px; height: 24px; accent-color: var(--accent); }
+  .num-icon { width: 28px; height: 28px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 12px; display: grid; place-items: center; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+  .num-icon.vert { background: #1a8a4a; } .num-icon.rouge { background: #c62f2f; } .num-icon.inconnu { background: #5d6b65; }
+  .num-icon.done { opacity: .45; }
+  .me { width: 16px; height: 16px; border-radius: 50%; background: #1d6fe0; border: 3px solid #fff; box-shadow: 0 0 0 2px #1d6fe0; }
+  a.btn { text-decoration: none; display: inline-grid; place-items: center; min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); font-weight: 600; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .tab { flex: 1; font-weight: 600; }
+  .tab.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button.add { min-height: 30px; padding: 2px 8px; font-size: 12px; margin-top: 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .chip button { min-height: 28px; min-width: 28px; padding: 0; border: 0; background: transparent; font-size: 16px; line-height: 1; }
+  ol.order { margin: 0; padding-left: 22px; display: grid; gap: 4px; }
+  ol.order small { color: var(--muted); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="row" role="tablist" aria-label="Que veux-tu faire ?">
+    <button type="button" id="tabT" class="tab on" role="tab" aria-selected="true">Une tournée</button>
+    <button type="button" id="tabH" class="tab" role="tab" aria-selected="false">Des horodateurs</button>
+  </div>
+  <div class="row">
+    <select id="mode" aria-label="Mode de déplacement">
+      <option value="pied">À pied</option>
+      <option value="voiture">En voiture</option>
+    </select>
+  </div>
+  <div class="row" id="paneT">
+    <select id="tournee" aria-label="Tournée"></select>
+    <button id="reset" type="button" title="Décocher tous les horodateurs de cette tournée">Remettre à zéro</button>
+  </div>
+  <form class="row" id="searchForm" hidden>
+    <input id="numSearch" type="search" inputmode="numeric" placeholder="N° d'horodateur, ou plusieurs : 101 215 1719" aria-label="Numéros d'horodateurs">
+    <button class="primary" type="submit">Ajouter</button>
+  </form>
+</header>
+
+<div id="map" role="application" aria-label="Carte"></div>
+
+<main>
+  <div id="notice" class="notice" hidden></div>
+  <div id="found" class="found" hidden></div>
+  <div id="sel" class="found" hidden></div>
+  <section class="summary" id="summary"></section>
+  <ul id="list"></ul>
+  <p class="muted" id="status"></p>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+/* ============ RÉGLAGES ============ */
+// 1) Lien CSV de ton Google Sheets publié (Fichier > Partager > Publier sur le web > CSV). Vide = données d'exemple.
+var SHEET_CSV_URL = "";
+// 2) Clé gratuite OpenRouteService (openrouteservice.org) pour le tracé piéton sur les vraies rues. Vide = lignes droites.
+var ORS_KEY = "";
+// Centre de la carte si rien n'est trouvé
+var DEFAULT_CENTER = [48.1113, -1.6800]; // Rennes
+/* ================================= */
+
+var SAMPLE_CSV = [
+"numero,nom_tournee,numero_tournee,secteur,ordre,type,couleur,collecte,cle_tirelire,adresse,code_postal,ville,latitude,longitude,actif",
+"101,Centre-ville matin,1,Centre,10,Type 1,vert,oui,Clé A,Place de la République,35000,Rennes,48.1097,-1.6785,oui",
+"102,Centre-ville matin,1,Centre,20,Type 2,rouge,non,,Place de la Mairie,35000,Rennes,48.1112,-1.6800,oui",
+"103,Centre-ville matin,1,Centre,30,Type 1,vert,oui,Clé A,Place Sainte-Anne,35000,Rennes,48.1134,-1.6806,oui",
+"104,Centre-ville matin,1,Centre,40,Type 1,rouge,oui,Clé C,Place des Lices,35000,Rennes,48.1136,-1.6830,oui",
+"215,Gare après-midi,2,Sud,10,Type 2,vert,non,,Place de la Gare,35000,Rennes,48.1035,-1.6724,oui",
+"216,Gare après-midi,2,Sud,20,Type 1,rouge,oui,Clé B,Boulevard de la Liberté,35000,Rennes,48.1060,-1.6770,oui",
+"217,Gare après-midi,2,Sud,30,Type 2,vert,non,,Place de Bretagne,35000,Rennes,48.1112,-1.6838,oui"
+].join("\n");
+
+var $ = function (id) { return document.getElementById(id); };
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
+function norm(s) { return String(s || "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""); }
+
+/* ---------- CSV ---------- */
+function parseCSV(text) {
+  text = text.replace(/^﻿/, "");
+  var firstLine = text.split(/\r?\n/)[0] || "";
+  var d = (firstLine.split(";").length > firstLine.split(",").length) ? ";" : ",";
+  var rows = [], row = [], cur = "", q = false;
+  for (var i = 0; i < text.length; i++) {
+    var c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += c;
+    } else if (c === '"') q = true;
+    else if (c === d) { row.push(cur); cur = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cur); rows.push(row); row = []; cur = ""; }
+    else cur += c;
+  }
+  if (cur !== "" || row.length) { row.push(cur); rows.push(row); }
+  if (!rows.length) return [];
+  var head = rows[0].map(norm);
+  return rows.slice(1).filter(function (r) { return r.some(function (x) { return x.trim() !== ""; }); }).map(function (r) {
+    var o = {}; head.forEach(function (h, i) { o[h] = (r[i] || "").trim(); }); return o;
+  });
+}
+
+function toStation(r) {
+  var c = norm(r.couleur);
+  var couleur = (c.indexOf("vert") === 0 || c === "green" || c === "v") ? "vert" : (c === "rouge" || c === "red" || c === "r") ? "rouge" : "inconnu";
+  var lat = parseFloat((r.latitude || "").replace(",", ".")), lng = parseFloat((r.longitude || "").replace(",", "."));
+  return {
+    numero: r.numero, tournee: r.numero_tournee, nomTournee: r.nom_tournee, secteur: r.secteur,
+    ordre: parseFloat(r.ordre) || 0, type: r.type, couleur: couleur,
+    numComplet: r.num_complet || "",
+    adresse: [r.adresse, r.code_postal, r.ville].filter(Boolean).join(", "),
+    lat: isNaN(lat) ? null : lat, lng: isNaN(lng) ? null : lng,
+    actif: norm(r.actif) !== "non",
+    aPied: norm(r.a_pied) !== "non"
+  };
+}
+
+/* ---------- état ---------- */
+var stations = [], tournees = [], current = null, markers = {}, routeLayer = null, foundLayer = null, meMarker = null, myPos = null;
+var done = store("fait") || {};
+var map = L.map("map", { zoomControl: true }).setView(DEFAULT_CENTER, 14);
+L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", { subdomains: "abcd", maxZoom: 19, attribution: "© OpenStreetMap © CARTO" }).addTo(map);
+var layerGroup = L.layerGroup().addTo(map);
+
+function setStatus(t) { $("status").textContent = t || ""; }
+function notice(t) { var n = $("notice"); n.hidden = !t; n.textContent = t || ""; }
+
+/* ---------- chargement ---------- */
+function load() {
+  setStatus("Chargement du tableau…");
+  var p = SHEET_CSV_URL ? fetch(SHEET_CSV_URL, { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); }) : Promise.resolve(null);
+  p.then(function (txt) {
+    if (txt === null) { notice("Données d'exemple affichées. Renseigne SHEET_CSV_URL dans la page pour lire ton tableau."); txt = SAMPLE_CSV; store("csv", null); }
+    else store("csv", txt);
+    return txt;
+  }).catch(function () {
+    var cached = store("csv");
+    if (cached) { notice("Pas de réseau : dernier tableau enregistré sur ce téléphone."); return cached; }
+    notice("Tableau introuvable, données d'exemple affichées.");
+    return SAMPLE_CSV;
+  }).then(function (txt) {
+    stations = parseCSV(txt).map(toStation).filter(function (s) { return s.actif && s.numero; });
+    buildTournees();
+    return geocodeAll();
+  }).then(function () {
+    var last = store("derniereTournee");
+    var key = (last && tournees.some(function (t) { return t.key === last; })) ? last : (tournees[0] && tournees[0].key);
+    if (key) { $("tournee").value = key; selectTournee(key); }
+    setView(view);
+    setStatus("");
+  });
+}
+
+function buildTournees() {
+  var by = {};
+  stations.forEach(function (s) {
+    if (!s.tournee) return;
+    var k = s.tournee;
+    (by[k] = by[k] || { key: k, nom: s.nomTournee, secteur: s.secteur, items: [] }).items.push(s);
+  });
+  tournees = Object.keys(by).map(function (k) { by[k].items.sort(function (a, b) { return a.ordre - b.ordre; }); return by[k]; })
+    .sort(function (a, b) { return String(a.key).localeCompare(String(b.key), "fr", { numeric: true }); });
+  var sel = $("tournee");
+  sel.innerHTML = "";
+  var secteurs = [];
+  tournees.forEach(function (t) { if (secteurs.indexOf(t.secteur) < 0) secteurs.push(t.secteur); });
+  secteurs.forEach(function (sec) {
+    var g = document.createElement("optgroup"); g.label = "Secteur " + (sec || "—");
+    tournees.filter(function (t) { return t.secteur === sec; }).forEach(function (t) {
+      var o = document.createElement("option"); o.value = t.key; o.textContent = "Tournée " + t.key + " · " + (t.nom || "") + " (" + t.items.length + ")"; g.appendChild(o);
+    });
+    sel.appendChild(g);
+  });
+}
+
+/* ---------- géocodage BAN (adresses sans coordonnées) ---------- */
+function geocodeAll() {
+  var cache = store("geo") || {};
+  var todo = stations.filter(function (s) { if (s.lat != null) return false; if (cache[s.adresse]) { s.lat = cache[s.adresse][0]; s.lng = cache[s.adresse][1]; return false; } return true; });
+  if (!todo.length) return Promise.resolve();
+  var i = 0, miss = 0;
+  function next() {
+    if (i >= todo.length) { store("geo", cache); if (miss) notice(miss + " adresse(s) introuvable(s) : renseigne latitude/longitude dans le tableau."); return Promise.resolve(); }
+    var s = todo[i++]; setStatus("Localisation des adresses " + i + "/" + todo.length + "…");
+    return fetch("https://api-adresse.data.gouv.fr/search/?limit=1&q=" + encodeURIComponent(s.adresse))
+      .then(function (r) { return r.json(); })
+      .then(function (j) { var f = j.features && j.features[0]; if (f && f.properties.score > 0.4) { s.lat = f.geometry.coordinates[1]; s.lng = f.geometry.coordinates[0]; cache[s.adresse] = [s.lat, s.lng]; } else miss++; })
+      .catch(function () { miss++; })
+      .then(next);
+  }
+  return next();
+}
+
+/* ---------- affichage d'une tournée ---------- */
+function icon(pos, s) {
+  return L.divIcon({ className: "", iconSize: [28, 28], iconAnchor: [14, 14],
+    html: '<div class="num-icon ' + s.couleur + (done[s.numero] ? " done" : "") + '">' + pos + "</div>" });
+}
+
+function selectTournee(key) {
+  current = tournees.filter(function (t) { return t.key === key; })[0];
+  if (!current) return;
+  store("derniereTournee", key);
+  clearFound();
+  renderList(); renderMap(true); drawRoute(tourItems(current));
+}
+// À pied : on ignore les horodateurs « à part ». En voiture : ils passent en premier, puis le reste de la tournée.
+function tourItems(t) {
+  var pied = t.items.filter(function (s) { return s.aPied; });
+  if (mode !== "voiture") return pied;
+  return t.items.filter(function (s) { return !s.aPied; }).concat(pied);
+}
+
+function renderList() {
+  var t = current, list = tourItems(t), nbFait = 0;
+  list.forEach(function (s) { if (done[s.numero]) nbFait++; });
+  var part = t.items.filter(function (s) { return !s.aPied; }), note = "";
+  if (part.length) note = mode === "voiture"
+    ? "<p>" + part.length + " horodateur(s) à part à faire en priorité (numérotés en premier).</p>"
+    : "<p>À ignorer à pied, fait en véhicule : " + part.map(function (s) { return esc(s.numero); }).join(", ") + "</p>";
+  $("summary").innerHTML = "<h2>Tournée " + esc(t.key) + " · " + esc(t.nom) + "</h2>" +
+    "<p>Secteur " + esc(t.secteur) + " · " + (mode === "voiture" ? "en voiture" : "à pied") + " · " + nbFait + "/" + list.length + " faits</p>" + note;
+  var ul = $("list"); ul.innerHTML = "";
+  list.forEach(function (s, i) {
+    var li = document.createElement("li");
+    li.id = "st-" + s.numero; if (done[s.numero]) li.className = "done";
+    li.innerHTML = '<span class="pos ' + s.couleur + '">' + (i + 1) + "</span>" +
+      '<div class="info" data-n="' + esc(s.numero) + '"><strong>N° ' + esc(s.numero) + "</strong>" + (s.numComplet ? ' <span class="muted">(' + esc(s.numComplet) + ")</span>" : "") + "<small>" + esc(s.adresse) + "</small>" +
+      '<div class="tags"><span class="tag ' + s.couleur + '">' + (s.couleur === "inconnu" ? "couleur ?" : s.couleur.toUpperCase()) + "</span>" +
+      (s.type ? '<span class="tag">' + esc(s.type) + "</span>" : "") +
+      (s.aPied ? "" : '<span class="tag cle">À part · priorité</span>') + "</div></div>" +
+      '<label class="check"><input type="checkbox" data-n="' + esc(s.numero) + '"' + (done[s.numero] ? " checked" : "") + ' aria-label="Fait : horodateur ' + esc(s.numero) + '"></label>';
+    ul.appendChild(li);
+  });
+}
+
+function renderMap(fit) {
+  layerGroup.clearLayers(); markers = {};
+  var pts = [];
+  tourItems(current).forEach(function (s, i) {
+    if (s.lat == null) return;
+    var m = L.marker([s.lat, s.lng], { icon: icon(i + 1, s) }).addTo(layerGroup);
+    m.bindPopup("<b>N° " + esc(s.numero) + "</b><br>" + (s.type ? esc(s.type) + " · " : "") + esc(s.couleur) + (s.numComplet ? "<br>Réf. " + esc(s.numComplet) : "") + (s.aPied ? "" : "<br>À part : en véhicule, en priorité") + "<br>" + esc(s.adresse));
+    markers[s.numero] = m; pts.push([s.lat, s.lng]);
+  });
+  if (fit && pts.length) map.fitBounds(pts, { padding: [30, 30], maxZoom: 17 });
+}
+
+/* ---------- tracé piéton ---------- */
+function drawRoute(items) {
+  if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+  var pts = items.filter(function (s) { return s.lat != null; }).map(function (s) { return [s.lng, s.lat]; });
+  if (pts.length < 2) return;
+  var id = "route:" + mode + ":" + pts.map(function (p) { return p[0].toFixed(5) + "," + p[1].toFixed(5); }).join("|");
+  var cached = store(id);
+  if (cached) { showLine(cached, true); return; }
+  if (!ORS_KEY) { showLine(pts.map(function (p) { return [p[1], p[0]]; }), false); return; }
+  setStatus("Calcul du tracé à pied…");
+  var chunks = [], i = 0;
+  while (i < pts.length - 1) { chunks.push(pts.slice(i, i + 50)); i += 49; }
+  Promise.all(chunks.map(function (c) { return orsRoute(c, MODES[mode].ors); })).then(function (parts) {
+    var line = [].concat.apply([], parts);
+    store(id, line); setStatus(""); showLine(line, true);
+  }).catch(function () {
+    setStatus(""); notice("Tracé sur les rues indisponible (réseau ou clé) : lignes droites affichées.");
+    showLine(pts.map(function (p) { return [p[1], p[0]]; }), false);
+  });
+}
+function orsRoute(coords, prof) {
+  return fetch("https://api.openrouteservice.org/v2/directions/" + (prof || "foot-walking") + "/geojson", {
+    method: "POST", headers: { "Content-Type": "application/json", "Authorization": ORS_KEY }, body: JSON.stringify({ coordinates: coords })
+  }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (j) { return j.features[0].geometry.coordinates.map(function (c) { return [c[1], c[0]]; }); });
+}
+function showLine(latlngs, real) {
+  if (routeLayer) map.removeLayer(routeLayer);
+  routeLayer = L.polyline(latlngs, { color: "#0b5d8a", weight: 5, opacity: .8, dashArray: real ? null : "6 8" }).addTo(map);
+  routeLayer.bringToBack();
+}
+
+/* ---------- recherche par numéro + itinéraire ---------- */
+function clearFound() { $("found").hidden = true; if (foundLayer) { map.removeLayer(foundLayer); foundLayer = null; } }
+
+function goTo(num) {
+  var s = stations.filter(function (x) { return x.numero === num.trim(); })[0];
+  if (!s) { $("found").hidden = false; $("found").innerHTML = "<h2>Horodateur " + esc(num) + " introuvable</h2><p class='muted'>Vérifie le numéro (ou s'il est marqué actif = non dans le tableau).</p>"; return; }
+  if ($("tournee").value !== s.tournee) { $("tournee").value = s.tournee; selectTournee(s.tournee); }
+  var li = $("st-" + s.numero);
+  document.querySelectorAll("li.hit").forEach(function (e) { e.classList.remove("hit"); });
+  if (li) li.classList.add("hit");
+  var box = $("found"); box.hidden = false;
+  if (s.lat == null) { box.innerHTML = "<h2>N° " + esc(s.numero) + "</h2><p class='muted'>Position inconnue : ajoute latitude/longitude dans le tableau.</p>"; return; }
+  var dest = s.lat + "," + s.lng;
+  box.innerHTML = "<h2>N° " + esc(s.numero) + " · " + esc(s.type) + " · " + esc(s.couleur) + "</h2><div class='muted'>" + esc(s.adresse) + "</div>" +
+    "<div class='row'><button class='primary' id='goRoute' type='button'>Itinéraire dans la carte</button>" +
+    "<a class='btn' target='_blank' rel='noopener' href='https://www.google.com/maps/dir/?api=1&travelmode=" + MODES[mode].maps + "&destination=" + dest + "'>Ouvrir Maps</a></div><div class='muted' id='goInfo'></div>";
+  map.setView([s.lat, s.lng], 18);
+  if (markers[s.numero]) markers[s.numero].openPopup();
+  $("goRoute").onclick = function () { routeFromMe(s); };
+  box.scrollIntoView({ block: "nearest" });
+}
+
+function routeFromMe(s) {
+  var info = $("goInfo"); info.textContent = "Recherche de ta position…";
+  if (!navigator.geolocation) { info.textContent = "Position indisponible sur cet appareil. Utilise « Ouvrir Maps »."; return; }
+  navigator.geolocation.getCurrentPosition(function (p) {
+    myPos = [p.coords.latitude, p.coords.longitude];
+    if (meMarker) map.removeLayer(meMarker);
+    meMarker = L.marker(myPos, { icon: L.divIcon({ className: "", iconSize: [16, 16], iconAnchor: [8, 8], html: '<div class="me"></div>' }), interactive: false }).addTo(map);
+    var done_ = function (latlngs, real) {
+      if (foundLayer) map.removeLayer(foundLayer);
+      foundLayer = L.polyline(latlngs, { color: "#e07a1d", weight: 6, opacity: .9, dashArray: real ? null : "6 8" }).addTo(map);
+      map.fitBounds(foundLayer.getBounds(), { padding: [40, 40] });
+      info.textContent = real ? "Itinéraire " + MODES[mode].label + " affiché en orange." : "Ligne droite (pas de clé de tracé). Utilise « Ouvrir Maps » pour le guidage.";
+    };
+    var straight = [myPos, [s.lat, s.lng]];
+    if (!ORS_KEY) return done_(straight, false);
+    orsRoute([[myPos[1], myPos[0]], [s.lng, s.lat]], MODES[mode].ors).then(function (l) { done_(l, true); }).catch(function () { done_(straight, false); });
+  }, function () { info.textContent = "Position refusée. Autorise la localisation ou utilise « Ouvrir Maps »."; }, { enableHighAccuracy: true, timeout: 15000 });
+}
+
+/* ---------- sélection multiple et trajet le plus court ---------- */
+// Partie calcul (sans interface)
+function hav(a, b) {
+  var R = 6371000, r = Math.PI / 180, dLa = (b[0] - a[0]) * r, dLo = (b[1] - a[1]) * r;
+  var x = Math.pow(Math.sin(dLa / 2), 2) + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.pow(Math.sin(dLo / 2), 2);
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+function pathCost(D, ord) { var c = 0, p = 0; for (var i = 0; i < ord.length; i++) { c += D[p][ord[i]]; p = ord[i]; } return c; }
+// D[0] = point de départ. Renvoie l'ordre des points 1..n-1 le plus court (parcours ouvert).
+function solveOrder(D) {
+  var n = D.length, nodes = [], i;
+  for (i = 1; i < n; i++) nodes.push(i);
+  if (nodes.length <= 1) return nodes;
+  var best = null, bestC = Infinity;
+  if (nodes.length <= 8) {
+    (function perm(cur, left, cost, last) {
+      if (cost >= bestC) return;
+      if (!left.length) { bestC = cost; best = cur.slice(); return; }
+      for (var k = 0; k < left.length; k++) {
+        var x = left[k], rest = left.slice(0, k).concat(left.slice(k + 1));
+        cur.push(x); perm(cur, rest, cost + D[last][x], x); cur.pop();
+      }
+    })([], nodes, 0, 0);
+    return best;
+  }
+  var ord = [], left = nodes.slice(), last = 0;
+  while (left.length) {
+    var bi = 0;
+    for (var k = 1; k < left.length; k++) if (D[last][left[k]] < D[last][left[bi]]) bi = k;
+    last = left.splice(bi, 1)[0]; ord.push(last);
+  }
+  var improved = true;
+  while (improved) {
+    improved = false;
+    for (var a = 0; a < ord.length - 1; a++) for (var b = a + 1; b < ord.length; b++) {
+      var cand = ord.slice(0, a).concat(ord.slice(a, b + 1).reverse(), ord.slice(b + 1));
+      if (pathCost(D, cand) < pathCost(D, ord) - 1e-6) { ord = cand; improved = true; }
+    }
+  }
+  return ord;
+}
+// Fin partie calcul
+
+var MODES = {
+  pied: { ors: "foot-walking", maps: "walking", ms: 1.33, label: "à pied" },
+  voiture: { ors: "driving-car", maps: "driving", ms: 8, label: "en voiture" }
+};
+var mode = store("mode") === "voiture" ? "voiture" : "pied";
+$("mode").value = mode;
+$("mode").addEventListener("change", function (e) { mode = e.target.value === "voiture" ? "voiture" : "pied"; store("mode", mode); selChanged(); if (current && view === "tournee") { renderList(); renderMap(true); drawRoute(tourItems(current)); } });
+var sel = (store("selection") || []).map(String);
+var optHtml = "", selLayer = L.layerGroup().addTo(map), selRoute = null;
+function stOf(n) { return stations.filter(function (x) { return x.numero === n || x.numComplet === n; })[0]; }
+function drawSelMarkers(fit) {
+  var pts = [];
+  sel.map(stOf).filter(Boolean).forEach(function (s) {
+    if (s.lat == null) return;
+    L.marker([s.lat, s.lng], { icon: icon("•", s) }).bindPopup("<b>N° " + esc(s.numero) + "</b><br>" + esc(s.adresse)).addTo(selLayer); pts.push([s.lat, s.lng]);
+  });
+  if (fit && pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 17 });
+}
+function selChanged() { optHtml = ""; store("selection", sel); selLayer.clearLayers(); if (selRoute) { map.removeLayer(selRoute); selRoute = null; } drawSelMarkers(view === "horo"); renderSel(); }
+var view = store("vue") === "horo" ? "horo" : "tournee";
+function setView(v) {
+  view = v; store("vue", v);
+  $("tabT").classList.toggle("on", v === "tournee"); $("tabT").setAttribute("aria-selected", v === "tournee");
+  $("tabH").classList.toggle("on", v === "horo"); $("tabH").setAttribute("aria-selected", v === "horo");
+  $("paneT").hidden = v !== "tournee"; $("searchForm").hidden = v !== "horo";
+  $("summary").hidden = v !== "tournee"; $("list").hidden = v !== "tournee";
+  clearFound(); notice("");
+  if (v === "tournee") {
+    map.removeLayer(selLayer); if (selRoute) map.removeLayer(selRoute);
+    layerGroup.addTo(map); if (routeLayer) routeLayer.addTo(map);
+  } else {
+    map.removeLayer(layerGroup); if (routeLayer) map.removeLayer(routeLayer);
+    selLayer.addTo(map); if (selRoute) selRoute.addTo(map);
+    if (!selLayer.getLayers().length) drawSelMarkers(true);
+  }
+  renderSel();
+  setTimeout(function () { map.invalidateSize(); }, 50);
+}
+$("tabT").addEventListener("click", function () { setView("tournee"); });
+$("tabH").addEventListener("click", function () { setView("horo"); });
+function addSel(n) { n = String(n).trim(); if (!n) return; var s0 = stOf(n); if (!s0) { notice("Horodateur " + n + " introuvable."); return; } n = s0.numero; if (sel.indexOf(n) < 0) { sel.push(n); selChanged(); } }
+
+function renderSel() {
+  var box = $("sel");
+  if (view !== "horo") { box.hidden = true; return; }
+  box.hidden = false;
+  if (!sel.length) { box.innerHTML = "<h2>Horodateurs au choix</h2><p class='muted'>Tape un ou plusieurs numéros dans la barre ci-dessus, séparés par un espace (ex. 101 215 1719), puis « Ajouter ». Tu pourras ensuite calculer le trajet le plus court.</p>"; return; }
+  box.innerHTML = "<h2>Ma sélection (" + sel.length + ")</h2>" +
+    '<div class="chips">' + sel.map(function (n) { return '<span class="chip">N° ' + esc(n) + '<button type="button" data-rm="' + esc(n) + '" aria-label="Retirer ' + esc(n) + '">×</button></span>'; }).join("") + "</div>" +
+    '<div class="row"><button class="primary" type="button" id="optBtn">Trajet le plus court depuis ma position</button><button type="button" id="clrBtn">Vider</button></div>' +
+    '<div id="optOut">' + optHtml + "</div>";
+}
+
+function durations(pts) {
+  var est = pts.map(function (a) { return pts.map(function (b) { return hav(a, b) * 1.3 / MODES[mode].ms; }); }); // secondes, estimation
+  if (!ORS_KEY) return Promise.resolve({ D: est, real: false });
+  return fetch("https://api.openrouteservice.org/v2/matrix/" + MODES[mode].ors, {
+    method: "POST", headers: { "Content-Type": "application/json", "Authorization": ORS_KEY },
+    body: JSON.stringify({ locations: pts.map(function (p) { return [p[1], p[0]]; }), metrics: ["duration"] })
+  }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (j) { return { D: j.durations, real: true }; })
+    .catch(function () { return { D: est, real: false }; });
+}
+function chainRoute(chain, prof) { // chain: [[lat,lng],…] -> tracé sur les rues
+  var pts = chain.map(function (p) { return [p[1], p[0]]; }), parts = [], i = 0;
+  while (i < pts.length - 1) { parts.push(pts.slice(i, i + 50)); i += 49; }
+  return Promise.all(parts.map(function (c) { return orsRoute(c, prof); })).then(function (r) { return [].concat.apply([], r); });
+}
+function fmtMin(s) { var m = Math.round(s / 60); return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60 < 10 ? "0" : "") + (m % 60); }
+
+function optimize() {
+  var out = $("optOut");
+  var items = sel.map(stOf).filter(Boolean), ok = items.filter(function (s) { return s.lat != null; }), skipped = items.length - ok.length;
+  if (!ok.length) { out.textContent = "Aucun horodateur de la sélection n'a de coordonnées."; return; }
+  if (!navigator.geolocation) { out.textContent = "Position indisponible sur cet appareil."; return; }
+  out.textContent = "Recherche de ta position…";
+  navigator.geolocation.getCurrentPosition(function (p) {
+    var start = [p.coords.latitude, p.coords.longitude];
+    var pts = [start].concat(ok.map(function (s) { return [s.lat, s.lng]; }));
+    out.textContent = "Calcul du meilleur ordre…";
+    durations(pts).then(function (res) {
+      var order = solveOrder(res.D), ordered = order.map(function (i) { return ok[i - 1]; });
+      var chain = [start].concat(order.map(function (i) { return pts[i]; }));
+      var total = pathCost(res.D, order), prev = 0;
+      selLayer.clearLayers();
+      ordered.forEach(function (s, i) { L.marker([s.lat, s.lng], { icon: icon(i + 1, s) }).bindPopup("<b>N° " + esc(s.numero) + "</b><br>" + esc(s.adresse)).addTo(selLayer); });
+      L.marker(start, { icon: L.divIcon({ className: "", iconSize: [16, 16], iconAnchor: [8, 8], html: '<div class="me"></div>' }), interactive: false }).addTo(selLayer);
+      var wp = chain.slice(1, -1).slice(0, 9).map(function (c) { return c[0] + "," + c[1]; }).join("%7C"), dest = chain[chain.length - 1];
+      var url = "https://www.google.com/maps/dir/?api=1&travelmode=" + MODES[mode].maps + "&origin=" + start[0] + "," + start[1] + "&destination=" + dest[0] + "," + dest[1] + (wp ? "&waypoints=" + wp : "");
+      optHtml = '<ol class="order">' + order.map(function (idx, i) {
+        var s = ok[idx - 1], leg = res.D[prev][idx]; prev = idx;
+        return "<li><b>N° " + esc(s.numero) + "</b> <small>" + esc(s.adresse) + " · +" + fmtMin(leg) + "</small></li>";
+      }).join("") + "</ol>" +
+        "<p><b>Total " + (res.real ? "" : "estimé ") + MODES[mode].label + " : " + fmtMin(total) + "</b>" + (res.real ? "" : " <span class='muted'>(à vol d'oiseau +30 %, ajoute ORS_KEY pour les vraies rues)</span>") + "</p>" +
+        (skipped ? "<p class='muted'>" + skipped + " horodateur(s) sans coordonnées ignoré(s).</p>" : "") +
+        (chain.length - 2 > 9 ? "<p class='muted'>Google Maps accepte 9 étapes : les suivantes sont à enchaîner depuis la liste ci-dessus.</p>" : "") +
+        "<a class='btn' target='_blank' rel='noopener' href='" + url + "'>Guidage dans Google Maps</a>";
+      renderSel();
+      var latlngs = chain, real = false;
+      var draw = function (l, r) {
+        if (selRoute) map.removeLayer(selRoute);
+        selRoute = L.polyline(l, { color: "#e07a1d", weight: 6, opacity: .9, dashArray: r ? null : "6 8" }).addTo(map);
+        map.fitBounds(selRoute.getBounds(), { padding: [40, 40] });
+      };
+      if (ORS_KEY) chainRoute(chain, MODES[mode].ors).then(function (l) { draw(l, true); }).catch(function () { draw(latlngs, false); });
+      else draw(latlngs, false);
+    });
+  }, function () { out.textContent = "Position refusée. Autorise la localisation dans le navigateur."; }, { enableHighAccuracy: true, timeout: 15000 });
+}
+
+$("list").addEventListener("click", function (e) { var b = e.target.closest(".add"); if (b) addSel(b.getAttribute("data-add")); });
+$("sel").addEventListener("click", function (e) {
+  var rm = e.target.closest("[data-rm]");
+  if (rm) { sel = sel.filter(function (n) { return n !== rm.getAttribute("data-rm"); }); selChanged(); return; }
+  if (e.target.id === "clrBtn") { sel = []; selChanged(); return; }
+  if (e.target.id === "optBtn") optimize();
+});
+
+/* ---------- événements ---------- */
+$("tournee").addEventListener("change", function (e) { selectTournee(e.target.value); });
+$("searchForm").addEventListener("submit", function (e) { e.preventDefault(); var v = $("numSearch").value; if (v.trim()) { v.split(/[\s,;]+/).forEach(addSel); $("numSearch").value = ""; } });
+$("list").addEventListener("change", function (e) {
+  var n = e.target.getAttribute("data-n"); if (!n) return;
+  if (e.target.checked) done[n] = 1; else delete done[n];
+  store("fait", done);
+  renderList(); renderMap(false);
+});
+$("list").addEventListener("click", function (e) {
+  if (e.target.closest(".add")) return;
+  var el = e.target.closest(".info"); if (!el) return;
+  var n = el.getAttribute("data-n"), s = current.items.filter(function (x) { return x.numero === n; })[0];
+  if (s && s.lat != null) { map.setView([s.lat, s.lng], 18); markers[n] && markers[n].openPopup(); window.scrollTo(0, 0); }
+});
+$("reset").addEventListener("click", function () {
+  if (!current) return;
+  if (!this.dataset.sure) { this.dataset.sure = "1"; this.textContent = "Confirmer ?"; var b = this; setTimeout(function () { delete b.dataset.sure; b.textContent = "Remettre à zéro"; }, 3000); return; }
+  current.items.forEach(function (s) { delete done[s.numero]; });
+  store("fait", done); this.textContent = "Remettre à zéro"; delete this.dataset.sure;
+  renderList(); renderMap(false);
+});
+
+load();
+</script>
+</body>
+</html>
