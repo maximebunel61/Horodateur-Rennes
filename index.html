@@ -173,8 +173,21 @@ function toStation(r) {
 /* ---------- état ---------- */
 var stations = [], tournees = [], current = null, markers = {}, routeLayer = null, foundLayer = null, meMarker = null, myPos = null;
 var done = store("fait") || {};
+if (typeof L === "undefined") {
+  $("map").innerHTML = '<p style="padding:16px;margin:0">Le fond de carte ne peut pas se charger : la bibliothèque de cartographie est bloquée ou le réseau est coupé. Essaie avec un autre navigateur, ou change de réseau (Wi-Fi / données mobiles).</p>';
+  throw new Error("Leaflet non chargé");
+}
 var map = L.map("map", { zoomControl: true }).setView(DEFAULT_CENTER, 14);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", { subdomains: "abcd", maxZoom: 19, attribution: "© OpenStreetMap © CARTO" }).addTo(map);
+// Fond de carte OpenStreetMap (gratuit, sans clé). Si le serveur ne répond pas, on bascule sur la version OpenStreetMap France.
+var tilesMain = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+var tilesAlt = L.tileLayer("https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png", { subdomains: "abc", maxZoom: 19, attribution: "© OpenStreetMap France | © OpenStreetMap" });
+var tileFails = 0, usingAlt = false;
+tilesMain.on("tileerror", function () {
+  if (usingAlt || ++tileFails < 4) return;
+  usingAlt = true; map.removeLayer(tilesMain); tilesAlt.addTo(map);
+  var f = 0;
+  tilesAlt.on("tileerror", function () { if (++f === 4) notice("Le fond de carte ne se charge pas : vérifie ta connexion ou essaie un autre navigateur."); });
+});
 var layerGroup = L.layerGroup().addTo(map);
 
 function setStatus(t) { $("status").textContent = t || ""; }
