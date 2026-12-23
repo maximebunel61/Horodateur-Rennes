@@ -88,7 +88,8 @@
     <button id="reset" type="button" title="Décocher tous les horodateurs de cette tournée">Remettre à zéro</button>
   </div>
   <form class="row" id="searchForm" hidden>
-    <input id="numSearch" type="search" inputmode="numeric" placeholder="N° d'horodateur, ou plusieurs : 101 215 1719" aria-label="Numéros d'horodateurs">
+    <input id="numSearch" type="search" inputmode="numeric" enterkeyhint="go" placeholder="N° d'horodateur, puis Entrée" aria-label="Numéro d'horodateur">
+    <button type="button" id="kbBtn" title="Basculer entre clavier numérique et clavier complet (espace, virgule)" aria-label="Changer de clavier">abc</button>
     <button class="primary" type="submit">Ajouter</button>
   </form>
 </header>
@@ -269,7 +270,7 @@ function selectTournee(key) {
   current = tournees.filter(function (t) { return t.key === key; })[0];
   if (!current) return;
   store("derniereTournee", key);
-  clearFound();
+  clearFound(); tourHtml = "";
   renderList(); renderMap(true); drawRoute(tourItems(current));
 }
 // À pied : on ignore les horodateurs « à part ». En voiture : ils passent en premier, puis le reste de la tournée.
@@ -287,7 +288,8 @@ function renderList() {
     ? "<p>" + part.length + " horodateur(s) à part à faire en priorité (numérotés en premier).</p>"
     : "<p>À ignorer à pied, fait en véhicule : " + part.map(function (s) { return esc(s.numero); }).join(", ") + "</p>";
   $("summary").innerHTML = "<h2>Tournée " + esc(t.key) + " · " + esc(t.nom) + "</h2>" +
-    "<p>Secteur " + esc(t.secteur) + " · " + (mode === "voiture" ? "en voiture" : "à pied") + " · " + nbFait + "/" + list.length + " faits</p>" + note;
+    "<p>Secteur " + esc(t.secteur) + " · " + (mode === "voiture" ? "en voiture" : "à pied") + " · " + nbFait + "/" + list.length + " faits</p>" + note +
+    '<div class="row"><button class="primary" type="button" id="tourGoBtn">Trajet depuis ma position</button></div><div id="tourOut">' + tourHtml + "</div>";
   var ul = $("list"); ul.innerHTML = "";
   list.forEach(function (s, i) {
     var li = document.createElement("li");
@@ -322,23 +324,40 @@ function drawRoute(items) {
   var id = "route:" + mode + ":" + pts.map(function (p) { return p[0].toFixed(5) + "," + p[1].toFixed(5); }).join("|");
   var cached = store(id);
   if (cached) { showLine(cached, true); return; }
-  if (!ORS_KEY) { showLine(pts.map(function (p) { return [p[1], p[0]]; }), false); return; }
-  setStatus("Calcul du tracé à pied…");
+  routeErr = "";
+  setStatus("Calcul du tracé…");
   var chunks = [], i = 0;
   while (i < pts.length - 1) { chunks.push(pts.slice(i, i + 50)); i += 49; }
-  Promise.all(chunks.map(function (c) { return orsRoute(c, MODES[mode].ors); })).then(function (parts) {
+  Promise.all(chunks.map(function (c) { return routeAny(c, MODES[mode].ors); })).then(function (parts) {
     var line = [].concat.apply([], parts);
     store(id, line); setStatus(""); showLine(line, true);
+    if (routeErr) notice("OpenRouteService indisponible (" + routeErr + ") : tracé calculé avec un service de secours.");
   }).catch(function () {
-    setStatus(""); notice("Tracé sur les rues indisponible (réseau ou clé) : lignes droites affichées.");
+    setStatus(""); notice("Tracé sur les rues indisponible : " + routeErr + ". Lignes droites affichées.");
     showLine(pts.map(function (p) { return [p[1], p[0]]; }), false);
   });
 }
+var routeErr = "", tourHtml = "";
+var OSRM_BASE = { "foot-walking": "routed-foot", "driving-car": "routed-car" };
 function orsRoute(coords, prof) {
   return fetch("https://api.openrouteservice.org/v2/directions/" + (prof || "foot-walking") + "/geojson", {
     method: "POST", headers: { "Content-Type": "application/json", "Authorization": ORS_KEY }, body: JSON.stringify({ coordinates: coords })
-  }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(function (j) { return j.features[0].geometry.coordinates.map(function (c) { return [c[1], c[0]]; }); });
+  }).then(function (r) {
+    if (!r.ok) return r.text().then(function (t) { throw new Error("HTTP " + r.status + " " + t.slice(0, 100)); });
+    return r.json();
+  }).then(function (j) { return j.features[0].geometry.coordinates.map(function (c) { return [c[1], c[0]]; }); });
+}
+// Service de secours gratuit et sans clé (OSRM hébergé par FOSSGIS)
+function osrmRoute(coords, prof) {
+  var url = "https://routing.openstreetmap.de/" + (OSRM_BASE[prof] || "routed-foot") + "/route/v1/driving/" + coords.map(function (c) { return c[0] + "," + c[1]; }).join(";") + "?overview=full&geometries=geojson";
+  return fetch(url).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    .then(function (j) { if (!j.routes || !j.routes[0]) throw new Error(j.code || "aucun itinéraire"); return j.routes[0].geometry.coordinates.map(function (c) { return [c[1], c[0]]; }); });
+}
+function routeAny(coords, prof) {
+  var first = ORS_KEY
+    ? orsRoute(coords, prof).catch(function (e) { routeErr = "OpenRouteService : " + (e && e.message || e); return osrmRoute(coords, prof); })
+    : osrmRoute(coords, prof);
+  return first.catch(function (e) { routeErr += (routeErr ? " | " : "") + "service de secours : " + (e && e.message || e); throw e; });
 }
 function showLine(latlngs, real) {
   if (routeLayer) map.removeLayer(routeLayer);
@@ -382,8 +401,7 @@ function routeFromMe(s) {
       info.textContent = real ? "Itinéraire " + MODES[mode].label + " affiché en orange." : "Ligne droite (pas de clé de tracé). Utilise « Ouvrir Maps » pour le guidage.";
     };
     var straight = [myPos, [s.lat, s.lng]];
-    if (!ORS_KEY) return done_(straight, false);
-    orsRoute([[myPos[1], myPos[0]], [s.lng, s.lat]], MODES[mode].ors).then(function (l) { done_(l, true); }).catch(function () { done_(straight, false); });
+    routeAny([[myPos[1], myPos[0]], [s.lng, s.lat]], MODES[mode].ors).then(function (l) { done_(l, true); }).catch(function () { done_(straight, false); });
   }, function () { info.textContent = "Position refusée. Autorise la localisation ou utilise « Ouvrir Maps »."; }, { enableHighAccuracy: true, timeout: 15000 });
 }
 
@@ -436,7 +454,7 @@ var MODES = {
 };
 var mode = store("mode") === "voiture" ? "voiture" : "pied";
 $("mode").value = mode;
-$("mode").addEventListener("change", function (e) { mode = e.target.value === "voiture" ? "voiture" : "pied"; store("mode", mode); selChanged(); if (current && view === "tournee") { renderList(); renderMap(true); drawRoute(tourItems(current)); } });
+$("mode").addEventListener("change", function (e) { mode = e.target.value === "voiture" ? "voiture" : "pied"; store("mode", mode); selChanged(); if (current && view === "tournee") { tourHtml = ""; clearFound(); renderList(); renderMap(true); drawRoute(tourItems(current)); } });
 var sel = (store("selection") || []).map(String);
 var optHtml = "", selLayer = L.layerGroup().addTo(map), selRoute = null;
 function stOf(n) { return stations.filter(function (x) { return x.numero === n || x.numComplet === n; })[0]; }
@@ -490,13 +508,17 @@ function durations(pts) {
     method: "POST", headers: { "Content-Type": "application/json", "Authorization": ORS_KEY },
     body: JSON.stringify({ locations: pts.map(function (p) { return [p[1], p[0]]; }), metrics: ["duration"] })
   }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(function (j) { return { D: j.durations, real: true }; })
+    .then(function (j) {
+      if (!j.durations) throw new Error("matrice absente");
+      // les paires sans itinéraire (null) sont remplacées par l'estimation
+      return { D: j.durations.map(function (row, i) { return row.map(function (v, k) { return v == null ? est[i][k] : v; }); }), real: true };
+    })
     .catch(function () { return { D: est, real: false }; });
 }
 function chainRoute(chain, prof) { // chain: [[lat,lng],…] -> tracé sur les rues
   var pts = chain.map(function (p) { return [p[1], p[0]]; }), parts = [], i = 0;
   while (i < pts.length - 1) { parts.push(pts.slice(i, i + 50)); i += 49; }
-  return Promise.all(parts.map(function (c) { return orsRoute(c, prof); })).then(function (r) { return [].concat.apply([], r); });
+  return Promise.all(parts.map(function (c) { return routeAny(c, prof); })).then(function (r) { return [].concat.apply([], r); });
 }
 function fmtMin(s) { var m = Math.round(s / 60); return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60 < 10 ? "0" : "") + (m % 60); }
 
@@ -534,8 +556,8 @@ function optimize() {
         selRoute = L.polyline(l, { color: "#e07a1d", weight: 6, opacity: .9, dashArray: r ? null : "6 8" }).addTo(map);
         map.fitBounds(selRoute.getBounds(), { padding: [40, 40] });
       };
-      if (ORS_KEY) chainRoute(chain, MODES[mode].ors).then(function (l) { draw(l, true); }).catch(function () { draw(latlngs, false); });
-      else draw(latlngs, false);
+      routeErr = "";
+      chainRoute(chain, MODES[mode].ors).then(function (l) { draw(l, true); if (routeErr) notice("OpenRouteService indisponible (" + routeErr + ") : tracé calculé avec un service de secours."); }).catch(function () { notice("Tracé sur les rues indisponible : " + routeErr); draw(latlngs, false); });
     });
   }, function () { out.textContent = "Position refusée. Autorise la localisation dans le navigateur."; }, { enableHighAccuracy: true, timeout: 15000 });
 }
@@ -548,9 +570,59 @@ $("sel").addEventListener("click", function (e) {
   if (e.target.id === "optBtn") optimize();
 });
 
+// Trajet depuis ma position à travers les horodateurs restants de la tournée, dans l'ordre de la tournée
+function tourTrip() {
+  var out = $("tourOut"), full = tourItems(current);
+  var rest = full.filter(function (s) { return s.lat != null && !done[s.numero]; });
+  if (!rest.length) { out.textContent = "Tous les horodateurs de cette tournée sont faits (ou sans coordonnées)."; return; }
+  if (!navigator.geolocation) { out.textContent = "Position indisponible sur cet appareil."; return; }
+  out.textContent = "Recherche de ta position…";
+  navigator.geolocation.getCurrentPosition(function (p) {
+    var start = [p.coords.latitude, p.coords.longitude];
+    var pts = [start].concat(rest.map(function (s) { return [s.lat, s.lng]; }));
+    out.textContent = "Calcul du trajet…";
+    durations(pts).then(function (res) {
+      var total = 0, i, links = [], SEG = 10;
+      for (i = 0; i < pts.length - 1; i++) total += res.D[i][i + 1];
+      for (var k = 0; k < rest.length; k += SEG) {
+        var seg = rest.slice(k, k + SEG), org = k === 0 ? start : [rest[k - 1].lat, rest[k - 1].lng], dst = seg[seg.length - 1];
+        var wp = seg.slice(0, -1).map(function (s) { return s.lat + "," + s.lng; }).join("%7C");
+        var url = "https://www.google.com/maps/dir/?api=1&travelmode=" + MODES[mode].maps + "&origin=" + org[0] + "," + org[1] + "&destination=" + dst.lat + "," + dst.lng + (wp ? "&waypoints=" + wp : "");
+        links.push("<a class='btn' target='_blank' rel='noopener' href='" + url + "'>" + (rest.length > SEG ? "Guidage : n° " + (full.indexOf(seg[0]) + 1) + " à " + (full.indexOf(dst) + 1) : "Guidage dans Google Maps") + "</a>");
+      }
+      tourHtml = "<p><b>" + rest.length + " horodateur(s) restant(s) · " + (res.real ? "" : "environ ") + fmtMin(total) + " " + MODES[mode].label + "</b></p>" +
+        '<div class="row" style="flex-wrap:wrap">' + links.join("") + "</div>" +
+        (res.real ? "" : "<p class='muted'>Durée estimée à vol d'oiseau (+30 %).</p>");
+      renderList();
+      if (meMarker) map.removeLayer(meMarker);
+      meMarker = L.marker(start, { icon: L.divIcon({ className: "", iconSize: [16, 16], iconAnchor: [8, 8], html: '<div class="me"></div>' }), interactive: false }).addTo(map);
+      var draw = function (l, real) {
+        if (foundLayer) map.removeLayer(foundLayer);
+        foundLayer = L.polyline(l, { color: "#e07a1d", weight: 6, opacity: .9, dashArray: real ? null : "6 8" }).addTo(map);
+        map.fitBounds(foundLayer.getBounds(), { padding: [40, 40] });
+      };
+      routeErr = "";
+      chainRoute(pts, MODES[mode].ors).then(function (l) { draw(l, true); if (routeErr) notice("OpenRouteService indisponible (" + routeErr + ") : tracé calculé avec un service de secours."); })
+        .catch(function () { notice("Tracé sur les rues indisponible : " + routeErr); draw(pts, false); });
+    });
+  }, function () { out.textContent = "Position refusée. Autorise la localisation dans le navigateur."; }, { enableHighAccuracy: true, timeout: 15000 });
+}
+$("summary").addEventListener("click", function (e) { if (e.target.id === "tourGoBtn") tourTrip(); });
+
 /* ---------- événements ---------- */
 $("tournee").addEventListener("change", function (e) { selectTournee(e.target.value); });
-$("searchForm").addEventListener("submit", function (e) { e.preventDefault(); var v = $("numSearch").value; if (v.trim()) { v.split(/[\s,;]+/).forEach(addSel); $("numSearch").value = ""; } });
+$("searchForm").addEventListener("submit", function (e) {
+  e.preventDefault(); var v = $("numSearch").value;
+  if (v.trim()) { v.split(/[\s,;]+/).forEach(addSel); $("numSearch").value = ""; }
+  $("numSearch").focus(); // le clavier reste ouvert pour saisir le numéro suivant
+});
+$("kbBtn").addEventListener("click", function () {
+  var inp = $("numSearch"), num = inp.getAttribute("inputmode") === "numeric";
+  inp.setAttribute("inputmode", num ? "text" : "numeric");
+  this.textContent = num ? "123" : "abc";
+  inp.placeholder = num ? "Numéros séparés par un espace ou une virgule" : "N° d'horodateur, puis Entrée";
+  inp.blur(); inp.focus();
+});
 $("list").addEventListener("change", function (e) {
   var n = e.target.getAttribute("data-n"); if (!n) return;
   if (e.target.checked) done[n] = 1; else delete done[n];
