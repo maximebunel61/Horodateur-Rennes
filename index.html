@@ -60,6 +60,8 @@
   .me { width: 16px; height: 16px; border-radius: 50%; background: #1d6fe0; border: 3px solid #fff; box-shadow: 0 0 0 2px #1d6fe0; }
   a.btn { text-decoration: none; display: inline-grid; place-items: center; min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); font-weight: 600; }
   .muted { color: var(--muted); font-size: 13px; }
+  .pane { display: grid; gap: 8px; }
+  #secteur { width: 100%; font-weight: 600; }
   .tab { flex: 1; font-weight: 600; }
   .tab.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   button.add { min-height: 30px; padding: 2px 8px; font-size: 12px; margin-top: 4px; }
@@ -83,9 +85,12 @@
       <option value="voiture">En voiture</option>
     </select>
   </div>
-  <div class="row" id="paneT">
-    <select id="tournee" aria-label="Tournée"></select>
-    <button id="reset" type="button" title="Décocher tous les horodateurs de cette tournée">Remettre à zéro</button>
+  <div class="pane" id="paneT">
+    <select id="secteur" aria-label="Secteur : Nord ou Sud"></select>
+    <div class="row">
+      <select id="tournee" aria-label="Tournée"></select>
+      <button id="reset" type="button" title="Décocher tous les horodateurs de cette tournée">Remettre à zéro</button>
+    </div>
   </div>
   <form class="row" id="searchForm" hidden>
     <input id="numSearch" type="search" inputmode="numeric" enterkeyhint="go" placeholder="N° d'horodateur, puis Entrée" aria-label="Numéro d'horodateur">
@@ -214,7 +219,7 @@ function load() {
   }).then(function () {
     var last = store("derniereTournee");
     var key = (last && tournees.some(function (t) { return t.key === last; })) ? last : (tournees[0] && tournees[0].key);
-    if (key) { $("tournee").value = key; selectTournee(key); }
+    if (key) { var t0 = tournees.filter(function (t) { return t.key === key; })[0]; $("secteur").value = t0.secteur; fillTournees(t0.secteur); $("tournee").value = key; selectTournee(key); }
     setView(view);
     setStatus("");
   });
@@ -229,16 +234,21 @@ function buildTournees() {
   });
   tournees = Object.keys(by).map(function (k) { by[k].items.sort(function (a, b) { return a.ordre - b.ordre; }); return by[k]; })
     .sort(function (a, b) { return String(a.key).localeCompare(String(b.key), "fr", { numeric: true }); });
-  var sel = $("tournee");
-  sel.innerHTML = "";
-  var secteurs = [];
-  tournees.forEach(function (t) { if (secteurs.indexOf(t.secteur) < 0) secteurs.push(t.secteur); });
-  secteurs.forEach(function (sec) {
-    var g = document.createElement("optgroup"); g.label = "Secteur " + (sec || "—");
-    tournees.filter(function (t) { return t.secteur === sec; }).forEach(function (t) {
-      var o = document.createElement("option"); o.value = t.key; o.textContent = "Tournée " + t.key + " · " + (t.nom || "") + " (" + t.items.length + ")"; g.appendChild(o);
-    });
-    sel.appendChild(g);
+  var secs = [];
+  tournees.forEach(function (t) { t.secteur = t.secteur || "Autres"; if (secs.indexOf(t.secteur) < 0) secs.push(t.secteur); });
+  secs.sort(function (x, y) { return x.localeCompare(y, "fr"); });
+  var ss = $("secteur"); ss.innerHTML = "";
+  secs.forEach(function (sec) {
+    var o = document.createElement("option"); o.value = sec;
+    o.textContent = "Secteur " + sec + " (" + tournees.filter(function (t) { return t.secteur === sec; }).length + " tournées)";
+    ss.appendChild(o);
+  });
+}
+// Remplit le menu des tournées avec celles du secteur choisi
+function fillTournees(sec) {
+  var tl = $("tournee"); tl.innerHTML = "";
+  tournees.filter(function (t) { return t.secteur === sec; }).forEach(function (t) {
+    var o = document.createElement("option"); o.value = t.key; o.textContent = t.key + " · " + (t.nom || "") + " (" + t.items.length + ")"; tl.appendChild(o);
   });
 }
 
@@ -610,6 +620,7 @@ function tourTrip() {
 $("summary").addEventListener("click", function (e) { if (e.target.id === "tourGoBtn") tourTrip(); });
 
 /* ---------- événements ---------- */
+$("secteur").addEventListener("change", function (e) { fillTournees(e.target.value); var first = $("tournee").value; if (first) selectTournee(first); });
 $("tournee").addEventListener("change", function (e) { selectTournee(e.target.value); });
 $("searchForm").addEventListener("submit", function (e) {
   e.preventDefault(); var v = $("numSearch").value;
